@@ -2,14 +2,17 @@ package aws
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
 	"github.com/TykTechnologies/storage/kv"
 	sdkaws "github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	awsconfig "github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/credentials/stscreds"
@@ -39,10 +42,11 @@ type secretsManagerAPI interface {
 // in Init, reused across concurrent calls) plus its resolved config and
 // timeout. testClient, when set, replaces the built client in tests.
 type awsProvider struct {
-	cfg        *Config
-	client     secretsManagerAPI
-	timeout    time.Duration
-	testClient secretsManagerAPI
+	cfg         *Config
+	client      secretsManagerAPI
+	timeout     time.Duration
+	testClient  secretsManagerAPI
+	factoryOpts kv.FactoryOptions
 }
 
 // Init builds the one client. Credential resolution stays lazy and Init runs no
@@ -66,6 +70,10 @@ func (ap *awsProvider) Init(ctx context.Context) error {
 
 	if ap.cfg.Profile != "" {
 		loadOpts = append(loadOpts, awsconfig.WithSharedConfigProfile(ap.cfg.Profile))
+	}
+
+	if len(ap.factoryOpts.TLSCipherSuites) > 0 {
+		loadOpts = append(loadOpts, awsconfig.WithHTTPClient(ap.httpClient()))
 	}
 
 	sdkCfg, err := awsconfig.LoadDefaultConfig(ctx, loadOpts...)
@@ -94,6 +102,19 @@ func (ap *awsProvider) Init(ctx context.Context) error {
 	})
 
 	return nil
+}
+
+// httpClient is the SDK's default HTTP client with the factory's TLS cipher
+// suites. It stays a BuildableClient, so the SDK can still add a custom CA bundle
+// to it.
+func (ap *awsProvider) httpClient() *awshttp.BuildableClient {
+	return awshttp.NewBuildableClient().WithTransportOptions(func(tr *http.Transport) {
+		if tr.TLSClientConfig == nil {
+			tr.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+		}
+
+		ap.factoryOpts.ApplyTLSCipherSuites(tr.TLSClientConfig)
+	})
 }
 
 // Get fetches a secret's payload and returns it verbatim — SecretString when

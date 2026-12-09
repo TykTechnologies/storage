@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"os"
+	"slices"
 	"testing"
 
 	"github.com/TykTechnologies/storage/temporal/model"
@@ -175,5 +176,54 @@ func TestHandleTLSVersion(t *testing.T) {
 				t.Errorf("HandleTLSVersion() maxVersion = %v, wantMaxVersion %v", maxVersion, tt.wantMaxVersion)
 			}
 		})
+	}
+}
+
+func TestHandleTLSCipherSuites(t *testing.T) {
+	suites := []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256}
+
+	tests := []struct {
+		name   string
+		suites []uint16
+		want   []uint16
+	}{
+		{name: "unset keeps the Go defaults", suites: nil, want: nil},
+		{name: "empty keeps the Go defaults", suites: []uint16{}, want: nil},
+		{name: "set is used", suites: suites, want: suites},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := &model.TLS{Enable: true, CipherSuites: tt.suites}
+
+			got, err := HandleTLS(cfg)
+			if err != nil {
+				t.Fatalf("HandleTLS() error = %v", err)
+			}
+
+			if !slices.Equal(got.CipherSuites, tt.want) {
+				t.Fatalf("CipherSuites = %v, want %v", got.CipherSuites, tt.want)
+			}
+
+			if tt.want == nil && got.CipherSuites != nil {
+				t.Fatalf("CipherSuites = %v, want nil", got.CipherSuites)
+			}
+		})
+	}
+}
+
+func TestHandleTLSCipherSuitesIsACopy(t *testing.T) {
+	suites := []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}
+	cfg := &model.TLS{Enable: true, CipherSuites: suites}
+
+	got, err := HandleTLS(cfg)
+	if err != nil {
+		t.Fatalf("HandleTLS() error = %v", err)
+	}
+
+	suites[0] = tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384
+
+	if got.CipherSuites[0] != tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 {
+		t.Fatalf("changing the caller's slice changed the TLS config: %v", got.CipherSuites)
 	}
 }
