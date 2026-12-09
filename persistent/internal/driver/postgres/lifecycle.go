@@ -11,7 +11,6 @@ import (
 
 	"github.com/TykTechnologies/storage/persistent/internal/types"
 	"github.com/TykTechnologies/storage/persistent/utils"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -34,8 +33,13 @@ func (l *lifeCycle) Connect(opts *types.ClientOpts) error {
 		return ErrorEmptyConnStr
 	}
 
+	dialector, err := newDialector(dsn, opts)
+	if err != nil {
+		return err
+	}
+
 	// Open GORM with PostgreSQL driver
-	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{})
+	db, err := gorm.Open(dialector, &gorm.Config{})
 	if err != nil {
 		return fmt.Errorf("gorm open: %w", err)
 	}

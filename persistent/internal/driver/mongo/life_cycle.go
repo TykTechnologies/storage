@@ -319,6 +319,10 @@ func mongoOptsBuilder(opts *types.ClientOpts) (*options.ClientOptions, error) {
 	// we apply URI here so if we specify a different configuration in the URI it can be overridden
 	connOpts.ApplyURI(opts.ConnectionString)
 
+	// The URI can enable TLS or replace the TLS config set above, so the cipher
+	// suites are applied to the TLS config the URI leaves.
+	opts.ApplyTLSCipherSuites(connOpts.TLSConfig)
+
 	connOpts.SetDirect(opts.DirectConnection)
 
 	err := connOpts.Validate()

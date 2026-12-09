@@ -79,4 +79,8 @@ type TLS struct {
 	// Options: ["1.0", "1.1", "1.2", "1.3"].
 	// Defaults to "1.2".
 	MinVersion string `json:"min_version"`
+	// CipherSuites lists the TLS 1.0-1.2 cipher suites the client offers, as
+	// crypto/tls IDs. Empty keeps Go's default list. TLS 1.3 suites are not
+	// configurable in Go. It is set by the application, not read from JSON.
+	CipherSuites []uint16 `json:"-"`
 }
