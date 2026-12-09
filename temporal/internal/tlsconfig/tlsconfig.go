@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"os"
+	"slices"
 
 	"github.com/TykTechnologies/storage/temporal/model"
 	"github.com/TykTechnologies/storage/temporal/temperr"
@@ -44,6 +45,10 @@ func HandleTLS(cfg *model.TLS) (*tls.Config, error) {
 
 	TLSConf.MinVersion = uint16(minVersion)
 	TLSConf.MaxVersion = uint16(maxVersion)
+
+	if len(cfg.CipherSuites) > 0 {
+		TLSConf.CipherSuites = slices.Clone(cfg.CipherSuites)
+	}
 
 	return TLSConf, nil
 }

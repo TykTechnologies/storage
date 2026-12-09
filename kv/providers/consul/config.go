@@ -131,14 +131,18 @@ type Config struct {
 // JSON, an unparseable wait_time, or TLS settings the client rejects (e.g. an
 // unreadable ca_file). Absent config is valid — an empty blob builds a client
 // against consul's default local agent.
-func NewFactory() kv.ProviderFactory {
+//
+// opts set how the client connects, for example kv.WithTLSCipherSuites.
+func NewFactory(opts ...kv.FactoryOption) kv.ProviderFactory {
+	factoryOpts := kv.NewFactoryOptions(opts...)
+
 	return func(raw json.RawMessage) (kv.Provider, error) {
 		var conf Config
 		if err := parseConfig(raw, &conf); err != nil {
 			return nil, err
 		}
 
-		clientCfg, err := conf.clientConfig()
+		clientCfg, err := conf.clientConfig(factoryOpts)
 		if err != nil {
 			return nil, err
 		}
@@ -164,7 +168,7 @@ func parseConfig(raw json.RawMessage, conf *Config) error {
 	return nil
 }
 
-func (conf *Config) clientConfig() (*consulsdk.Config, error) {
+func (conf *Config) clientConfig(factoryOpts kv.FactoryOptions) (*consulsdk.Config, error) {
 	clientCfg := consulsdk.DefaultConfig()
 
 	if conf.Address != "" {
@@ -196,7 +200,33 @@ func (conf *Config) clientConfig() (*consulsdk.Config, error) {
 
 	conf.applyTLSConfig(clientCfg)
 
+	if err := applyTLSCipherSuites(clientCfg, factoryOpts); err != nil {
+		return nil, err
+	}
+
 	return clientCfg, nil
+}
+
+// applyTLSCipherSuites sets the cipher suites on the TLS config of the client's
+// transport. consulsdk.NewClient builds that TLS config from clientCfg.TLSConfig
+// only when the transport has none, so it is built here the same way first.
+func applyTLSCipherSuites(clientCfg *consulsdk.Config, factoryOpts kv.FactoryOptions) error {
+	if len(factoryOpts.TLSCipherSuites) == 0 || clientCfg.Transport == nil {
+		return nil
+	}
+
+	if clientCfg.Transport.TLSClientConfig == nil {
+		tlsClientConfig, err := consulsdk.SetupTLSConfig(&clientCfg.TLSConfig)
+		if err != nil {
+			return fmt.Errorf("consul: create client: %w", err)
+		}
+
+		clientCfg.Transport.TLSClientConfig = tlsClientConfig
+	}
+
+	factoryOpts.ApplyTLSCipherSuites(clientCfg.Transport.TLSClientConfig)
+
+	return nil
 }
 
 func (conf *Config) applyWaitTime(clientCfg *consulsdk.Config) error {

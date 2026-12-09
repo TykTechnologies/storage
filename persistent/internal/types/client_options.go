@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/TykTechnologies/storage/persistent/internal/helper"
@@ -41,6 +42,11 @@ type ClientOpts struct {
 	DirectConnection bool
 	// type of database/driver
 	Type string
+	// TLSCipherSuites lists the TLS 1.0-1.2 cipher suites the client offers, as
+	// crypto/tls IDs. Empty keeps Go's default list. TLS 1.3 suites are not
+	// configurable in Go. It applies to every TLS connection the driver opens,
+	// including TLS enabled by the connection string.
+	TLSCipherSuites []uint16
 }
 
 // GetTLSConfig returns the TLS config given the configuration specified in ClientOpts. It loads certificates if necessary.
@@ -72,7 +78,19 @@ func (opts *ClientOpts) GetTLSConfig() (*tls.Config, error) {
 		}
 	}
 
+	opts.ApplyTLSCipherSuites(tlsConfig)
+
 	return tlsConfig, nil
+}
+
+// ApplyTLSCipherSuites sets TLSCipherSuites on tlsConfig when they are set and
+// tlsConfig is not nil. Otherwise it leaves tlsConfig alone.
+func (opts *ClientOpts) ApplyTLSCipherSuites(tlsConfig *tls.Config) {
+	if tlsConfig == nil || len(opts.TLSCipherSuites) == 0 {
+		return
+	}
+
+	tlsConfig.CipherSuites = slices.Clone(opts.TLSCipherSuites)
 }
 
 func (opts *ClientOpts) loadCACertificates(tlsConfig *tls.Config) error {

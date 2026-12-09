@@ -133,7 +133,11 @@ type Config struct {
 // NewFactory returns the factory that validates a store's config and builds the
 // provider. Validation is exhaustive and fails loud here;
 // the client is built later in Init, and no network call is made.
-func NewFactory() kv.ProviderFactory {
+//
+// opts set how the client connects, for example kv.WithTLSCipherSuites.
+func NewFactory(opts ...kv.FactoryOption) kv.ProviderFactory {
+	factoryOpts := kv.NewFactoryOptions(opts...)
+
 	return func(raw json.RawMessage) (kv.Provider, error) {
 		var config Config
 		if err := parseConfig(raw, &config); err != nil {
@@ -150,8 +154,9 @@ func NewFactory() kv.ProviderFactory {
 		}
 
 		return &awsProvider{
-			cfg:     &config,
-			timeout: timeout,
+			cfg:         &config,
+			timeout:     timeout,
+			factoryOpts: factoryOpts,
 		}, nil
 	}
 }
