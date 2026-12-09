@@ -26,6 +26,11 @@ func TestConnConfigCipherSuites(t *testing.T) {
 			dsn:        "host=db user=u dbname=d sslmode=prefer",
 			tlsConfigs: 1,
 		},
+		{
+			name:       "sslmode=allow has TLS only in the fallback",
+			dsn:        "host=db user=u dbname=d sslmode=allow",
+			tlsConfigs: 1,
+		},
 		{name: "sslmode=disable has no TLS", dsn: "host=db user=u dbname=d sslmode=disable", tlsConfigs: 0},
 		{name: "URL form", dsn: "postgres://u@db/d?sslmode=require", tlsConfigs: 1},
 	}
