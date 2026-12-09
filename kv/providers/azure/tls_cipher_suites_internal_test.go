@@ -20,8 +20,8 @@ import (
 	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/storage/internal/tlstest"
 	"github.com/TykTechnologies/storage/kv"
-	"github.com/TykTechnologies/storage/kv/internal/tlstest"
 )
 
 // recordingTransport is a policy.Transporter that records the hosts it is asked

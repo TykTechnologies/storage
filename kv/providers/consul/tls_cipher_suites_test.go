@@ -8,8 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/storage/internal/tlstest"
 	"github.com/TykTechnologies/storage/kv"
-	"github.com/TykTechnologies/storage/kv/internal/tlstest"
 	"github.com/TykTechnologies/storage/kv/providers/consul"
 )
 
