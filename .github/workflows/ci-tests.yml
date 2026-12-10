@@ -128,6 +128,10 @@ jobs:
           # they run in no CI job at all.
           - storagetype: iamauth
             database: none
+          # Tests of the shared test helpers in the root-level internal/ pkgs
+          # (no infra); like iamauth, no other job runs them.
+          - storagetype: helpers
+            database: none
           # IAM credentials-provider integration: proves the provider is
           # consulted on connect and that rotation re-auths new connections,
           # against an auth-enabled Redis (opaque-token stand-in for Memorystore
