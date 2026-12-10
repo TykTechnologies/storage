@@ -101,7 +101,47 @@ func TestClosedFlagRegistry_DoesNotKeepClientsAlive(t *testing.T) {
 		})
 
 		assert.True(t, collected(p), "the registry kept the client alive")
+		assert.False(t, registered(any(p)), "the registry entry was not removed")
 	})
+}
+
+// nilClientConnector is a wrapper connector whose As hands back a nil client.
+type nilClientConnector struct {
+	wrappingConnector
+	client redis.UniversalClient
+}
+
+func (n *nilClientConnector) As(i interface{}) bool {
+	if x, ok := i.(*redis.UniversalClient); ok {
+		*x = n.client
+		return true
+	}
+
+	return false
+}
+
+// A nil client pointer must not panic in the constructor: the handler gets a
+// new flag that no other handler shares.
+func TestClosedFlagRegistry_NilClient(t *testing.T) {
+	for name, client := range map[string]redis.UniversalClient{
+		"client":         (*redis.Client)(nil),
+		"cluster client": (*redis.ClusterClient)(nil),
+		"ring":           (*redis.Ring)(nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var h *RedisV9
+
+			require.NotPanics(t, func() {
+				var err error
+				h, err = NewRedisV9WithConnection(&nilClientConnector{client: client})
+				require.NoError(t, err)
+			})
+
+			require.NotNil(t, h.closed)
+			assert.False(t, h.closed.Load())
+			assert.NotSame(t, h.closed, closedFlagFor(client), "a nil client must not share a flag")
+		})
+	}
 }
 
 // Handlers on the same client still share one flag, and Disconnect still

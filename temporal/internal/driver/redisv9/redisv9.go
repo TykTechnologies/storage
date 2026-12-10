@@ -53,7 +53,9 @@ var (
 // closedFlagFor returns the shared closed flag for client, creating it on
 // first use. Handlers built from an already-disconnected client get a fresh
 // (open) flag; such handlers are misuse and fail on every command anyway.
-// A client type other than the ones go-redis builds gets a flag of its own.
+// A client type other than the ones go-redis builds, and a nil client, get a
+// new flag per handler, so a Disconnect through one handler is not seen by
+// another.
 func closedFlagFor(client redis.UniversalClient) *atomic.Bool {
 	switch c := client.(type) {
 	case *redis.Client:
@@ -68,6 +70,12 @@ func closedFlagFor(client redis.UniversalClient) *atomic.Bool {
 }
 
 func registerClosedFlag[T any](client *T) *atomic.Bool {
+	// runtime.AddCleanup panics on a nil pointer. A wrapper connector may hand
+	// back a nil client; it then fails on its first command, as before.
+	if client == nil {
+		return &atomic.Bool{}
+	}
+
 	key := weak.Make(client)
 
 	closedFlagsMu.Lock()
