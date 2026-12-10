@@ -97,21 +97,7 @@ func TestRedisTLSCipherSuites(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			addr, hellos := helloRecorder(t)
-
-			conn, err := connector.NewConnector(model.RedisV9Type,
-				model.WithRedisConfig(&model.RedisOptions{Addrs: []string{addr}, Timeout: 2}),
-				model.WithTLS(&model.TLS{Enable: true, CipherSuites: tt.suites}),
-				model.WithRetries(&model.RetryOptions{MaxRetries: -1}),
-			)
-			if err != nil {
-				t.Fatalf("NewConnector() error = %v", err)
-			}
-
-			t.Cleanup(func() {
-				if err := conn.Disconnect(context.Background()); err != nil {
-					t.Logf("Disconnect() error = %v", err)
-				}
-			})
+			conn := newTLSConnector(t, addr, tt.suites)
 
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -120,16 +106,46 @@ func TestRedisTLSCipherSuites(t *testing.T) {
 				t.Fatal("Ping() error = nil, want a TLS error: the certificate is not trusted")
 			}
 
-			got := hellos()
-			if len(got) == 0 {
-				t.Fatal("the server received no ClientHello")
-			}
-
-			for _, suites := range got {
-				if slices.Contains(suites, markerSuite) != tt.wantMarker {
-					t.Fatalf("ClientHello offers %#04x: %v, want %v", markerSuite, !tt.wantMarker, tt.wantMarker)
-				}
-			}
+			assertMarkerOffered(t, hellos(), tt.wantMarker)
 		})
+	}
+}
+
+// newTLSConnector connects to addr over TLS with the given cipher suites and
+// disconnects when the test ends.
+func newTLSConnector(t *testing.T, addr string, suites []uint16) model.Connector {
+	t.Helper()
+
+	conn, err := connector.NewConnector(model.RedisV9Type,
+		model.WithRedisConfig(&model.RedisOptions{Addrs: []string{addr}, Timeout: 2}),
+		model.WithTLS(&model.TLS{Enable: true, CipherSuites: suites}),
+		model.WithRetries(&model.RetryOptions{MaxRetries: -1}),
+	)
+	if err != nil {
+		t.Fatalf("NewConnector() error = %v", err)
+	}
+
+	t.Cleanup(func() {
+		if err := conn.Disconnect(context.Background()); err != nil {
+			t.Logf("Disconnect() error = %v", err)
+		}
+	})
+
+	return conn
+}
+
+// assertMarkerOffered checks that every ClientHello offers markerSuite, or
+// that none does.
+func assertMarkerOffered(t *testing.T, hellos [][]uint16, want bool) {
+	t.Helper()
+
+	if len(hellos) == 0 {
+		t.Fatal("the server received no ClientHello")
+	}
+
+	for _, suites := range hellos {
+		if slices.Contains(suites, markerSuite) != want {
+			t.Fatalf("ClientHello offers %#04x: %v, want %v", markerSuite, !want, want)
+		}
 	}
 }

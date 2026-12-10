@@ -5,10 +5,38 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"gorm.io/driver/postgres"
 
 	"github.com/TykTechnologies/storage/persistent/internal/types"
 )
+
+// checkTLSConfigs checks the cipher suites of the main and fallback configs that
+// use TLS, and returns how many there are.
+func checkTLSConfigs(t *testing.T, config *pgx.ConnConfig, suites []uint16) int {
+	t.Helper()
+
+	tlsConfigs := []*tls.Config{config.TLSConfig}
+	for _, fallback := range config.Fallbacks {
+		tlsConfigs = append(tlsConfigs, fallback.TLSConfig)
+	}
+
+	n := 0
+
+	for _, c := range tlsConfigs {
+		if c == nil {
+			continue
+		}
+
+		n++
+
+		if !slices.Equal(c.CipherSuites, suites) {
+			t.Errorf("CipherSuites = %v, want %v", c.CipherSuites, suites)
+		}
+	}
+
+	return n
+}
 
 func TestConnConfigCipherSuites(t *testing.T) {
 	suites := []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}
@@ -42,26 +70,7 @@ func TestConnConfigCipherSuites(t *testing.T) {
 				t.Fatalf("connConfig() error = %v", err)
 			}
 
-			tlsConfigs := []*tls.Config{config.TLSConfig}
-			for _, fallback := range config.Fallbacks {
-				tlsConfigs = append(tlsConfigs, fallback.TLSConfig)
-			}
-
-			n := 0
-
-			for _, c := range tlsConfigs {
-				if c == nil {
-					continue
-				}
-
-				n++
-
-				if !slices.Equal(c.CipherSuites, suites) {
-					t.Errorf("CipherSuites = %v, want %v", c.CipherSuites, suites)
-				}
-			}
-
-			if n != tt.tlsConfigs {
+			if n := checkTLSConfigs(t, config, suites); n != tt.tlsConfigs {
 				t.Errorf("got %d TLS configs, want %d", n, tt.tlsConfigs)
 			}
 		})

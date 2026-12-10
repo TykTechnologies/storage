@@ -34,7 +34,9 @@ func NewServer(t *testing.T) *Server {
 	t.Helper()
 
 	s := &Server{}
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		// Never called: the handshakes fail after the ClientHello.
+	}))
 	srv.TLS = &tls.Config{
 		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 			s.mu.Lock()
