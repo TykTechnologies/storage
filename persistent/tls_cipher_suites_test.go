@@ -72,19 +72,29 @@ func TestNewPersistentStorageTLSCipherSuites(t *testing.T) {
 					opts.TLSCipherSuites = []uint16{tlstest.MarkerSuite}
 				}
 
-				store, err := NewPersistentStorage(opts)
-				if err == nil {
-					ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-					defer cancel()
-
-					if pingErr := store.Ping(ctx); pingErr == nil {
-						t.Fatal("Ping() succeeded, want it to fail on the untrusted certificate")
-					}
-				}
-
+				connectAndFail(t, opts)
 				l.RequireMarker(t, set)
 			})
 		}
+	}
+}
+
+// connectAndFail connects with opts and checks that the connection fails: the
+// listener's certificate is not trusted. Some drivers fail in the constructor,
+// others only on the first Ping.
+func connectAndFail(t *testing.T, opts *ClientOpts) {
+	t.Helper()
+
+	store, err := NewPersistentStorage(opts)
+	if err != nil {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	if store.Ping(ctx) == nil {
+		t.Fatal("Ping() succeeded, want it to fail on the untrusted certificate")
 	}
 }
 
