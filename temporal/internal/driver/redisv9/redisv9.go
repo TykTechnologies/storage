@@ -3,9 +3,11 @@ package redisv9
 import (
 	"context"
 	"crypto/tls"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
+	"weak"
 
 	"github.com/TykTechnologies/storage/temporal/internal/helper"
 	"github.com/TykTechnologies/storage/temporal/internal/tlsconfig"
@@ -36,37 +38,79 @@ type RedisV9 struct {
 // closedFlags maps a live client to the closed flag shared by every handler
 // built on it. It is keyed by the client — the resource whose lifecycle the
 // flag tracks — rather than by connector identity, so a wrapper connector that
-// delegates As() to an inner *RedisV9 still shares the inner flag. Disconnect
-// removes the entry so closed clients stay collectable; existing handlers hold
-// the flag pointer directly and keep observing true after removal.
+// delegates As() to an inner *RedisV9 still shares the inner flag.
+//
+// The keys are weak pointers: the registry must not keep a client alive. A
+// client that is dropped without Disconnect is then garbage collected as before,
+// and its connections closed with it; its entry is removed by a cleanup.
+// Disconnect removes the entry too. Existing handlers hold the flag pointer
+// directly and keep observing its value after removal.
 var (
 	closedFlagsMu sync.Mutex
-	closedFlags   = map[redis.UniversalClient]*atomic.Bool{}
+	closedFlags   = map[any]*atomic.Bool{}
 )
 
 // closedFlagFor returns the shared closed flag for client, creating it on
 // first use. Handlers built from an already-disconnected client get a fresh
 // (open) flag; such handlers are misuse and fail on every command anyway.
+// A client type other than the ones go-redis builds, and a nil client, get a
+// new flag per handler, so a Disconnect through one handler is not seen by
+// another.
 func closedFlagFor(client redis.UniversalClient) *atomic.Bool {
+	switch c := client.(type) {
+	case *redis.Client:
+		return registerClosedFlag(c)
+	case *redis.ClusterClient:
+		return registerClosedFlag(c)
+	case *redis.Ring:
+		return registerClosedFlag(c)
+	default:
+		return &atomic.Bool{}
+	}
+}
+
+func registerClosedFlag[T any](client *T) *atomic.Bool {
+	// runtime.AddCleanup panics on a nil pointer. A wrapper connector may hand
+	// back a nil client; it then fails on its first command, as before.
+	if client == nil {
+		return &atomic.Bool{}
+	}
+
+	key := weak.Make(client)
+
 	closedFlagsMu.Lock()
 	defer closedFlagsMu.Unlock()
 
-	flag, ok := closedFlags[client]
-	if !ok {
-		flag = &atomic.Bool{}
-		closedFlags[client] = flag
+	if flag, ok := closedFlags[key]; ok {
+		return flag
 	}
+
+	flag := &atomic.Bool{}
+	closedFlags[key] = flag
+
+	runtime.AddCleanup(client, forgetClosedFlagKey, any(key))
 
 	return flag
 }
 
-// forgetClosedFlag drops the registry entry for client so a closed client can
-// be garbage collected. Handlers keep their flag pointer and its value.
+// forgetClosedFlag drops the registry entry for client. Handlers keep their
+// flag pointer and its value.
 func forgetClosedFlag(client redis.UniversalClient) {
+	switch c := client.(type) {
+	case *redis.Client:
+		forgetClosedFlagKey(weak.Make(c))
+	case *redis.ClusterClient:
+		forgetClosedFlagKey(weak.Make(c))
+	case *redis.Ring:
+		forgetClosedFlagKey(weak.Make(c))
+	}
+}
+
+func forgetClosedFlagKey(key any) {
 	closedFlagsMu.Lock()
 	defer closedFlagsMu.Unlock()
 
-	delete(closedFlags, client)
+	delete(closedFlags, key)
 }
 
 // NewList returns a new RedisV9 instance.
