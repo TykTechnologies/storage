@@ -179,6 +179,10 @@ jobs:
         uses: arduino/setup-task@v1
         with:
           version: 3
+          # Look up the Task release with the job's token: without it the
+          # GitHub API call is unauthenticated and hits the rate limit of the
+          # runner's shared IP address.
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - if: ${{ matrix.database == 'mongo' }}
         name: Start MongoDB '${{ matrix.version }}'
