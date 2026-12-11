@@ -85,6 +85,15 @@ tasks:
           DB: "none"
           DB_VERSION: "n/a"
 
+  test-helpers:
+    desc: "Run the tests of the shared test helpers in internal/ (no external infra)"
+    cmds:
+      - task: run-tests
+        vars:
+          STORAGE_TYPE: internal
+          DB: "none"
+          DB_VERSION: "n/a"
+
   test-iam:
     desc: "Run the IAM credentials-provider integration test against an auth-enabled Redis (provider consulted on connect + rotation). Skips unless TEST_IAM_REDIS_ADDR/TEST_IAM_REDIS_PASS are set."
     cmds:

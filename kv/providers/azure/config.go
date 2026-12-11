@@ -137,15 +137,27 @@ type Config struct {
 	// as part of the value and break credentials such as tokens and passwords.
 	// Defaults to false, which passes values on exactly as stored. Optional.
 	TrimTrailingNewline bool `json:"trim_trailing_newline"`
+
+	// clientOptions are the options of the Azure SDK clients the store builds: the
+	// Key Vault client and the credential. Set by NewFactory, not read from JSON.
+	clientOptions azcore.ClientOptions
 }
 
 // NewFactory builds an azure_key_vault provider from raw JSON config. It validates fully
 // and builds the credential + secrets client in the factory.
-func NewFactory() kv.ProviderFactory {
+//
+// opts set how the client connects, for example kv.WithTLSCipherSuites.
+func NewFactory(opts ...kv.FactoryOption) kv.ProviderFactory {
+	factoryOpts := kv.NewFactoryOptions(opts...)
+
 	return func(raw json.RawMessage) (kv.Provider, error) {
 		var config Config
 		if err := parseConfig(raw, &config); err != nil {
 			return nil, err
+		}
+
+		if client := newHTTPClient(factoryOpts); client != nil {
+			config.clientOptions.Transport = client
 		}
 
 		if err := config.validate(); err != nil {
@@ -328,7 +340,8 @@ func (cfg *Config) credential() (azcore.TokenCredential, error) {
 
 func (cfg *Config) managedIdentityCredential() (azcore.TokenCredential, error) {
 	cred, err := azidentity.NewManagedIdentityCredential(&azidentity.ManagedIdentityCredentialOptions{
-		ID: cfg.managedIdentityID(),
+		ClientOptions: cfg.clientOptions,
+		ID:            cfg.managedIdentityID(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("azure: build managed_identity credential: %w", err)
@@ -356,6 +369,7 @@ func (cfg *Config) workloadIdentityCredential() (azcore.TokenCredential, error) 
 
 func (cfg *Config) workloadIdentityOptions() *azidentity.WorkloadIdentityCredentialOptions {
 	return &azidentity.WorkloadIdentityCredentialOptions{
+		ClientOptions: cfg.clientOptions,
 		TenantID:      cfg.TenantID,
 		ClientID:      cfg.ClientID,
 		TokenFilePath: cfg.FederatedTokenFile,
@@ -363,7 +377,8 @@ func (cfg *Config) workloadIdentityOptions() *azidentity.WorkloadIdentityCredent
 }
 
 func (cfg *Config) clientSecretCredential() (azcore.TokenCredential, error) {
-	cred, err := azidentity.NewClientSecretCredential(cfg.TenantID, cfg.ClientID, cfg.ClientSecret, nil)
+	cred, err := azidentity.NewClientSecretCredential(cfg.TenantID, cfg.ClientID, cfg.ClientSecret,
+		&azidentity.ClientSecretCredentialOptions{ClientOptions: cfg.clientOptions})
 	if err != nil {
 		return nil, fmt.Errorf("azure: build client_secret credential: %w", err)
 	}
@@ -387,7 +402,8 @@ func (cfg *Config) clientCertificateCredential() (azcore.TokenCredential, error)
 		return nil, fmt.Errorf("azure: parse client_certificate_file: %w", err)
 	}
 
-	cred, err := azidentity.NewClientCertificateCredential(cfg.TenantID, cfg.ClientID, certs, key, nil)
+	cred, err := azidentity.NewClientCertificateCredential(cfg.TenantID, cfg.ClientID, certs, key,
+		&azidentity.ClientCertificateCredentialOptions{ClientOptions: cfg.clientOptions})
 	if err != nil {
 		return nil, fmt.Errorf("azure: build client_certificate credential: %w", err)
 	}
@@ -396,7 +412,7 @@ func (cfg *Config) clientCertificateCredential() (azcore.TokenCredential, error)
 }
 
 func (cfg *Config) newClient(cred azcore.TokenCredential) (secretsClient, error) {
-	client, err := azsecrets.NewClient(cfg.VaultURL, cred, nil)
+	client, err := azsecrets.NewClient(cfg.VaultURL, cred, &azsecrets.ClientOptions{ClientOptions: cfg.clientOptions})
 	if err != nil {
 		return nil, fmt.Errorf("azure: create client: %w", err)
 	}
