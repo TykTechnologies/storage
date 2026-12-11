@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"time"
@@ -128,7 +129,11 @@ type Config struct {
 // The resulting provider is remote: it is NOT Standalone and exposes its timeout
 // via the Timeouter interface, so the registry wraps it in the caching /
 // singleflight SecretStore and bounds each Get with the configured timeout.
-func NewFactory() kv.ProviderFactory {
+//
+// opts set how the client connects, for example kv.WithTLSCipherSuites.
+func NewFactory(opts ...kv.FactoryOption) kv.ProviderFactory {
+	factoryOpts := kv.NewFactoryOptions(opts...)
+
 	return func(raw json.RawMessage) (kv.Provider, error) {
 		var conf Config
 		if err := parseConfig(raw, &conf); err != nil {
@@ -151,7 +156,7 @@ func NewFactory() kv.ProviderFactory {
 			return nil, err
 		}
 
-		client, err := conf.newClient(timeout)
+		client, err := conf.newClient(timeout, factoryOpts)
 		if err != nil {
 			return nil, err
 		}
@@ -212,8 +217,14 @@ func (conf *Config) parsedTimeout() (time.Duration, error) {
 	return d, nil
 }
 
-func (conf *Config) newClient(timeout time.Duration) (*vaultsdk.Client, error) {
+func (conf *Config) newClient(timeout time.Duration, factoryOpts kv.FactoryOptions) (*vaultsdk.Client, error) {
 	defaultCfg := vaultsdk.DefaultConfig()
+
+	// DefaultConfig gives the client its own transport with a TLS config, which
+	// the TLS settings from the environment (VAULT_CACERT, ...) also modify.
+	if transport, ok := defaultCfg.HttpClient.Transport.(*http.Transport); ok {
+		factoryOpts.ApplyTLSCipherSuites(transport.TLSClientConfig)
+	}
 
 	if conf.Address != "" {
 		defaultCfg.Address = conf.Address

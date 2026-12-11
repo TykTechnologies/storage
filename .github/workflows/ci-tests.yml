@@ -38,6 +38,11 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token }}
 
+      - name: Setup Golang
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v8
         timeout-minutes: 20
@@ -123,6 +128,10 @@ jobs:
           # they run in no CI job at all.
           - storagetype: iamauth
             database: none
+          # Tests of the shared test helpers in the root-level internal/ pkgs
+          # (no infra); like iamauth, no other job runs them.
+          - storagetype: helpers
+            database: none
           # IAM credentials-provider integration: proves the provider is
           # consulted on connect and that rotation re-auths new connections,
           # against an auth-enabled Redis (opaque-token stand-in for Memorystore
@@ -170,6 +179,10 @@ jobs:
         uses: arduino/setup-task@v1
         with:
           version: 3
+          # Look up the Task release with the job's token: without it the
+          # GitHub API call is unauthenticated and hits the rate limit of the
+          # runner's shared IP address.
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - if: ${{ matrix.database == 'mongo' }}
         name: Start MongoDB '${{ matrix.version }}'

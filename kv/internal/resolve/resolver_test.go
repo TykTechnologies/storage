@@ -267,7 +267,7 @@ func TestResolve_PathRouting(t *testing.T) {
 
 			_, err := r.Resolve(t.Context(), tc.input)
 			assert.NoError(t, err)
-			assert.Equal(t, tc.wantKey, provider.lastKey)
+			assert.Equal(t, tc.wantKey, provider.LastKey())
 		})
 	}
 }
@@ -787,15 +787,29 @@ func TestResolveAll_ResolvesDistinctReferencesConcurrently(t *testing.T) {
 		"all %d distinct fetches must be in flight simultaneously", n)
 }
 
+// mockProvider is safe for concurrent use: ResolveAll fetches distinct
+// references in parallel.
 type mockProvider struct {
-	value   string
-	err     error
+	value string
+	err   error
+
+	mu      sync.Mutex
 	lastKey string
 }
 
 func (m *mockProvider) Get(_ context.Context, key string) (string, error) {
+	m.mu.Lock()
 	m.lastKey = key
+	m.mu.Unlock()
+
 	return m.value, m.err
+}
+
+func (m *mockProvider) LastKey() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	return m.lastKey
 }
 
 type mockStoreGetter struct {
