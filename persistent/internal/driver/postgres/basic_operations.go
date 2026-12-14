@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
@@ -628,31 +629,51 @@ func upsertLockKey(tableName string, query model.DBM) (int64, error) {
 	return int64(h.Sum64()), nil
 }
 
-// upsertGateCount is the number of in-process upsert gates. Keys that share a
-// gate only wait for each other; correctness comes from the advisory lock.
-const upsertGateCount = 64
-
-// upsertGates holds one single-slot gate per stripe of advisory-lock keys.
-var upsertGates = newUpsertGates()
-
-func newUpsertGates() []chan struct{} {
-	gates := make([]chan struct{}, upsertGateCount)
-	for i := range gates {
-		gates[i] = make(chan struct{}, 1)
-	}
-
-	return gates
+// upsertGate queues this process's upserts of one advisory-lock key. refs
+// counts holders and waiters so the gate is dropped once nobody needs it.
+type upsertGate struct {
+	slot chan struct{}
+	refs int
 }
 
-// acquireUpsertGate blocks until the gate for lockKey is free or ctx ends, and
-// returns the function that frees it.
+var (
+	upsertGatesMu sync.Mutex
+	upsertGates   = map[int64]*upsertGate{}
+)
+
+// acquireUpsertGate blocks until no other upsert in this process holds lockKey,
+// or ctx ends, and returns the function that frees it. Only upserts of the same
+// key wait for each other; correctness across processes comes from the advisory lock.
 func acquireUpsertGate(ctx context.Context, lockKey int64) (func(), error) {
-	gate := upsertGates[uint64(lockKey)%upsertGateCount]
+	upsertGatesMu.Lock()
+
+	gate, ok := upsertGates[lockKey]
+	if !ok {
+		gate = &upsertGate{slot: make(chan struct{}, 1)}
+		upsertGates[lockKey] = gate
+	}
+
+	gate.refs++
+	upsertGatesMu.Unlock()
+
+	leave := func() {
+		upsertGatesMu.Lock()
+		defer upsertGatesMu.Unlock()
+
+		gate.refs--
+		if gate.refs == 0 {
+			delete(upsertGates, lockKey)
+		}
+	}
 
 	select {
-	case gate <- struct{}{}:
-		return func() { <-gate }, nil
+	case gate.slot <- struct{}{}:
+		return func() {
+			<-gate.slot
+			leave()
+		}, nil
 	case <-ctx.Done():
+		leave()
 		return nil, ctx.Err()
 	}
 }

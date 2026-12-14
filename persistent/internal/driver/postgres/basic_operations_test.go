@@ -965,4 +965,22 @@ func TestAcquireUpsertGateHonoursContext(t *testing.T) {
 	release, err = acquireUpsertGate(context.Background(), 42)
 	require.NoError(t, err)
 	release()
+
+	upsertGatesMu.Lock()
+	defer upsertGatesMu.Unlock()
+	assert.Empty(t, upsertGates, "a gate nobody holds or waits for must be dropped")
+}
+
+func TestAcquireUpsertGateOnlyQueuesSameKey(t *testing.T) {
+	release, err := acquireUpsertGate(context.Background(), 1)
+	require.NoError(t, err)
+	defer release()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+
+	// 65 shared key 1's stripe under the former 64-slot gate.
+	other, err := acquireUpsertGate(ctx, 65)
+	require.NoError(t, err, "a different key must not wait for a held one")
+	other()
 }
