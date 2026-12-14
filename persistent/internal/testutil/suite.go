@@ -492,6 +492,21 @@ func RunSuite(t *testing.T, s Suite) {
 		assert.Equal(t, "three", fetch(t, rows[2].ID).Name, "the other row in category a must be untouched")
 	})
 
+	t.Run("BulkUpdateFilterOnEmptyStringOnlyTouchesEmptyRows", func(t *testing.T) {
+		seed(t)
+
+		blank := &Entity{Name: "blank", Category: "", Value: 10}
+		require.NoError(t, s.Storage.Insert(ctx, blank))
+
+		err := s.Storage.BulkUpdate(ctx,
+			[]model.DBObject{&Entity{Name: "renamed", Category: "z", Value: 10}},
+			model.DBM{"value": 10, "category": ""})
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"renamed"}, names(t, model.DBM{"category": "z"}))
+		assert.Equal(t, "renamed", fetch(t, blank.ID).Name)
+	})
+
 	t.Run("TTLIndexIsReported", func(t *testing.T) {
 		setup(t)
 

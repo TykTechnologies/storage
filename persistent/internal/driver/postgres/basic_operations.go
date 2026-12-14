@@ -223,6 +223,10 @@ func (d *driver) BulkUpdate(ctx context.Context, objects []model.DBObject, filte
 			return err
 		}
 
+		if conds := emptyStringConditions(filters[0], idColumnOf(objects[0], tx)); len(conds) > 0 {
+			query = query.Where(conds)
+		}
+
 		result := query.Updates(updateData)
 		if result.Error != nil {
 			tx.Rollback()
@@ -267,6 +271,27 @@ func (d *driver) BulkUpdate(ctx context.Context, objects []model.DBObject, filte
 
 	// Commit the transaction
 	return tx.Commit().Error
+}
+
+// emptyStringConditions returns the filter's "" values as equality conditions.
+// translateQuery skips them, as reads treat "" as "no filter", but a write must
+// only touch the rows its filter names, as Mongo does.
+func emptyStringConditions(filter model.DBM, idColumn string) map[string]interface{} {
+	conds := map[string]interface{}{}
+
+	for k, v := range filter {
+		if s, ok := v.(string); !ok || s != "" || isQueryMetaKey(k) || k == "$or" {
+			continue
+		}
+
+		if k == "_id" {
+			k = idColumn
+		}
+
+		conds[strings.ReplaceAll(k, ".", "_")] = ""
+	}
+
+	return conds
 }
 
 // UpdateAll updates all rows in the database matching the given query with the provided update values.
