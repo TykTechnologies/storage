@@ -470,8 +470,10 @@ func orBranches(v interface{}) ([]model.DBM, error) {
 
 // applyOr adds a $or condition to db as one parenthesised group, so sibling
 // filters still apply to every branch. Fields inside a branch are ANDed and an
-// empty branch matches every row, as in Mongo. _id names the model's id column.
-// Branch values are compared by equality only; an operator document is rejected rather than compared as text.
+// empty branch matches every row, as in Mongo. An empty list is rejected, as
+// Mongo does, rather than matching every row. _id names the model's id column.
+// Branch values are compared by equality only, the same way as outside $or (nil
+// becomes IS NULL); an operator document is rejected rather than compared as text.
 func applyOr(db *gorm.DB, v interface{}, idColumn string) (*gorm.DB, error) {
 	branches, err := orBranches(v)
 	if err != nil {
@@ -479,7 +481,7 @@ func applyOr(db *gorm.DB, v interface{}, idColumn string) (*gorm.DB, error) {
 	}
 
 	if len(branches) == 0 {
-		return db, nil
+		return nil, fmt.Errorf("%w: needs at least one branch", ErrorUnsupportedOrClause)
 	}
 
 	orGroup := db.Session(&gorm.Session{NewDB: true})
@@ -503,11 +505,11 @@ func applyOr(db *gorm.DB, v interface{}, idColumn string) (*gorm.DB, error) {
 
 			switch typed := value.(type) {
 			case model.ObjectID:
-				sub = sub.Where(col+" = ?", typed.Hex())
+				sub = sub.Where(map[string]interface{}{col: typed.Hex()})
 			case model.DBM, map[string]interface{}:
 				return nil, fmt.Errorf("%w: operators on field %q are not supported", ErrorUnsupportedOrClause, field)
 			default:
-				sub = sub.Where(col+" = ?", fmt.Sprint(value))
+				sub = sub.Where(map[string]interface{}{col: value})
 			}
 		}
 
@@ -519,6 +521,32 @@ func applyOr(db *gorm.DB, v interface{}, idColumn string) (*gorm.DB, error) {
 	}
 
 	return db.Where(orGroup), nil
+}
+
+// queryMetaKeys are the query keys translateQuery reads as options, not as filters.
+var queryMetaKeys = map[string]struct{}{
+	"_collection":    {},
+	"_date_sharding": {},
+	"_limit":         {},
+	"_offset":        {},
+	"_count":         {},
+	"_sort":          {},
+}
+
+func isQueryMetaKey(k string) bool {
+	_, ok := queryMetaKeys[k]
+	return ok
+}
+
+// hasFilter reports whether q holds any filter key, _id and $or included.
+func hasFilter(q model.DBM) bool {
+	for k := range q {
+		if !isQueryMetaKey(k) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // translateQuery converts MongoDB-style queries to GORM queries with sharding support
@@ -546,7 +574,7 @@ func (d *driver) translateQuery(db *gorm.DB, q model.DBM, result interface{}) (*
 	}
 
 	for k, v := range q {
-		if k == "_collection" || k == "_date_sharding" || k == "_limit" || k == "_offset" || k == "_count" || k == "_sort" {
+		if isQueryMetaKey(k) {
 			continue
 		}
 

@@ -215,13 +215,12 @@ func (d *driver) BulkUpdate(ctx context.Context, objects []model.DBObject, filte
 			return nil // Nothing to update
 		}
 
-		query := tx.Table(tableName)
-		filter := filters[0]
-
-		for k, v := range filter {
-			if !strings.HasPrefix(k, "_") && k != "$or" { // Skip special keys
-				query = query.Where(k+" = ?", v)
-			}
+		// The filter goes through the same translator as every other operation,
+		// so _id, $or and operators select rows exactly as they do for Query.
+		query, err := d.translateQuery(tx.Table(tableName), filters[0], objects[0])
+		if err != nil {
+			tx.Rollback()
+			return err
 		}
 
 		result := query.Updates(updateData)
@@ -298,16 +297,7 @@ func (d *driver) UpdateAll(ctx context.Context, row model.DBObject, query, updat
 
 	db := tx.Table(tableName)
 
-	hasFilter := false
-
-	for k := range query {
-		if !strings.HasPrefix(k, "_") && k != "$or" { // Skip special keys
-			hasFilter = true
-			break
-		}
-	}
-
-	if hasFilter {
+	if hasFilter(query) {
 		db, err = d.translateQuery(db, query, row)
 		if err != nil {
 			tx.Rollback()

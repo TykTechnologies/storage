@@ -410,6 +410,88 @@ func RunSuite(t *testing.T, s Suite) {
 		assert.Equal(t, []string{"one", "three"}, got)
 	})
 
+	t.Run("OrEmptyListIsRejected", func(t *testing.T) {
+		seed(t)
+
+		var found []Entity
+		assert.Error(t, s.Storage.Query(ctx, &Entity{}, &found, model.DBM{"$or": []model.DBM{}}))
+
+		err := s.Storage.Delete(ctx, newEntity(), model.DBM{"category": "a", "$or": []model.DBM{}})
+		assert.Error(t, err, "an empty $or must not match every row")
+
+		err = s.Storage.UpdateAll(ctx, newEntity(), model.DBM{"$or": []model.DBM{}},
+			model.DBM{"$set": model.DBM{"category": "z"}})
+		assert.Error(t, err, "an empty $or must not match every row")
+
+		count, err := s.Storage.Count(ctx, newEntity())
+		require.NoError(t, err)
+		assert.Equal(t, 3, count)
+
+		changed, err := s.Storage.Count(ctx, newEntity(), model.DBM{"category": "z"})
+		require.NoError(t, err)
+		assert.Zero(t, changed)
+	})
+
+	t.Run("OrMatchesTime", func(t *testing.T) {
+		setup(t)
+
+		// Mongo keeps milliseconds, so the stored value round-trips exactly.
+		at := time.Date(2026, 1, 2, 3, 4, 5, 6_000_000, time.UTC)
+		for _, r := range []*Entity{
+			{Name: "early", Value: 1, ExpiresAt: at},
+			{Name: "late", Value: 2, ExpiresAt: at.Add(time.Hour)},
+		} {
+			require.NoError(t, s.Storage.Insert(ctx, r))
+		}
+
+		assert.Equal(t, []string{"early"}, names(t, model.DBM{"$or": []model.DBM{{"expires_at": at}}}))
+	})
+
+	t.Run("UpdateAllByIDOnlyTouchesThatRow", func(t *testing.T) {
+		rows := seed(t)
+
+		err := s.Storage.UpdateAll(ctx, newEntity(), idFilter(rows[0].ID),
+			model.DBM{"$set": model.DBM{"category": "z"}})
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"one"}, names(t, model.DBM{"category": "z"}))
+	})
+
+	t.Run("UpdateAllByOrOnlyTouchesMatches", func(t *testing.T) {
+		seed(t)
+
+		err := s.Storage.UpdateAll(ctx, newEntity(),
+			model.DBM{"$or": []model.DBM{{"name": "one"}, {"name": "two"}}},
+			model.DBM{"$set": model.DBM{"category": "z"}})
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"one", "two"}, names(t, model.DBM{"category": "z"}))
+	})
+
+	t.Run("BulkUpdateByIDFilterOnlyTouchesThatRow", func(t *testing.T) {
+		rows := seed(t)
+
+		err := s.Storage.BulkUpdate(ctx,
+			[]model.DBObject{&Entity{Name: "renamed", Category: "z", Value: 99}},
+			idFilter(rows[0].ID))
+		require.NoError(t, err)
+
+		assert.Equal(t, "renamed", fetch(t, rows[0].ID).Name)
+		assert.Equal(t, []string{"renamed"}, names(t, model.DBM{"category": "z"}))
+	})
+
+	t.Run("BulkUpdateByIDAndFieldFilterOnlyTouchesThatRow", func(t *testing.T) {
+		rows := seed(t)
+
+		err := s.Storage.BulkUpdate(ctx,
+			[]model.DBObject{&Entity{Name: "renamed", Category: "z", Value: 99}},
+			model.DBM{"_id": rows[0].ID, "category": "a"})
+		require.NoError(t, err)
+
+		assert.Equal(t, []string{"renamed"}, names(t, model.DBM{"category": "z"}))
+		assert.Equal(t, "three", fetch(t, rows[2].ID).Name, "the other row in category a must be untouched")
+	})
+
 	t.Run("TTLIndexIsReported", func(t *testing.T) {
 		setup(t)
 

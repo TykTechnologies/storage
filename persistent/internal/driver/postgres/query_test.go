@@ -1655,10 +1655,12 @@ func TestTranslateQueryOrShapes(t *testing.T) {
 	driver, ctx := setupTest(t)
 	defer teardownTest(t, driver)
 
+	now := time.Now()
+
 	for _, it := range []*TestObject{
-		{Name: "one", Value: 10, Category: "A", CreatedAt: time.Now()},
-		{Name: "two", Value: 20, Category: "B", CreatedAt: time.Now()},
-		{Name: "three", Value: 30, Category: "A", CreatedAt: time.Now()},
+		{Name: "one", Value: 10, Category: "A", CreatedAt: now},
+		{Name: "two", Value: 20, Category: "B", CreatedAt: now.Add(time.Hour)},
+		{Name: "three", Value: 30, Category: "A", CreatedAt: now.Add(2 * time.Hour)},
 	} {
 		require.NoError(t, driver.Insert(ctx, it))
 	}
@@ -1691,11 +1693,26 @@ func TestTranslateQueryOrShapes(t *testing.T) {
 		assert.Equal(t, 3, count(t, q))
 	})
 
-	t.Run("empty list adds no condition", func(t *testing.T) {
-		assert.Equal(t, 3, count(t, model.DBM{"$or": []model.DBM{}}))
+	t.Run("time value matches as it does outside $or", func(t *testing.T) {
+		var one TestObject
+		require.NoError(t, driver.Query(ctx, &TestObject{}, &one, model.DBM{"name": "one"}))
+
+		assert.Equal(t, 1, count(t, model.DBM{"$or": []model.DBM{{"created_at": one.CreatedAt}}}))
+	})
+
+	t.Run("nil value matches NULL as it does outside $or", func(t *testing.T) {
+		require.NoError(t, driver.db.Exec("UPDATE test_objects SET category = NULL WHERE name = ?", "two").Error)
+		t.Cleanup(func() {
+			require.NoError(t, driver.db.Exec("UPDATE test_objects SET category = ? WHERE name = ?", "B", "two").Error)
+		})
+
+		assert.Equal(t, 1, count(t, model.DBM{"category": nil}))
+		assert.Equal(t, 1, count(t, model.DBM{"$or": []model.DBM{{"category": nil}}}))
 	})
 
 	for name, q := range map[string]model.DBM{
+		"empty list":           {"$or": []model.DBM{}},
+		"empty generic list":   {"$or": []interface{}{}},
 		"operator in a branch": {"$or": []model.DBM{{"value": model.DBM{"$gt": 15}}}},
 		"value is not a list":  {"$or": "name"},
 		"branch is not a map":  {"$or": []interface{}{"name"}},
@@ -1710,6 +1727,12 @@ func TestTranslateQueryOrShapes(t *testing.T) {
 
 	t.Run("rejected $or never widens a delete", func(t *testing.T) {
 		err := driver.Delete(ctx, &TestObject{}, model.DBM{"category": "A", "$or": "name"})
+		assert.ErrorIs(t, err, ErrorUnsupportedOrClause)
+		assert.Equal(t, 3, count(t, model.DBM{}))
+	})
+
+	t.Run("empty $or never widens a delete", func(t *testing.T) {
+		err := driver.Delete(ctx, &TestObject{}, model.DBM{"category": "A", "$or": []model.DBM{}})
 		assert.ErrorIs(t, err, ErrorUnsupportedOrClause)
 		assert.Equal(t, 3, count(t, model.DBM{}))
 	})
