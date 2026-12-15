@@ -12,10 +12,12 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/lib/pq"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/TykTechnologies/storage/persistent/model"
 )
@@ -224,10 +226,6 @@ func (d *driver) BulkUpdate(ctx context.Context, objects []model.DBObject, filte
 			return err
 		}
 
-		if conds := emptyStringConditions(filters[0], idColumnOf(objects[0], tx)); len(conds) > 0 {
-			query = query.Where(conds)
-		}
-
 		result := query.Updates(updateData)
 		if result.Error != nil {
 			tx.Rollback()
@@ -272,27 +270,6 @@ func (d *driver) BulkUpdate(ctx context.Context, objects []model.DBObject, filte
 
 	// Commit the transaction
 	return tx.Commit().Error
-}
-
-// emptyStringConditions returns the filter's "" values as equality conditions.
-// translateQuery skips them, as reads treat "" as "no filter", but a write must
-// only touch the rows its filter names, as Mongo does.
-func emptyStringConditions(filter model.DBM, idColumn string) map[string]interface{} {
-	conds := map[string]interface{}{}
-
-	for k, v := range filter {
-		if s, ok := v.(string); !ok || s != "" || isQueryMetaKey(k) || k == "$or" {
-			continue
-		}
-
-		if k == "_id" {
-			k = idColumn
-		}
-
-		conds[strings.ReplaceAll(k, ".", "_")] = ""
-	}
-
-	return conds
 }
 
 // UpdateAll updates all rows in the database matching the given query with the provided update values.
@@ -396,44 +373,18 @@ func (d *driver) Upsert(ctx context.Context, row model.DBObject, query, update m
 			return err
 		}
 
-		updateDB := tx.Table(tableName)
-
-		updateDB, err = d.translateQuery(updateDB, query, row)
+		_, updateMap, err := d.applyMongoUpdateOperators(tx, update)
 		if err != nil {
 			return err
 		}
 
-		_, updateMap, err := d.applyMongoUpdateOperators(updateDB, update)
+		id, found, err := d.upsertTarget(tx, tableName, query, row)
 		if err != nil {
 			return err
 		}
 
-		// When updateMap is non-empty the UPDATE itself answers the existence
-		// question: Postgres reports matched rows in RowsAffected even when the
-		// new values equal the current ones. Only an empty updateMap needs a
-		// COUNT, because Updates({}) short-circuits with 0 RowsAffected and
-		// would incorrectly fall through to the INSERT branch for an existing
-		// record.
-		exists := false
-
-		if len(updateMap) > 0 {
-			res := updateDB.Updates(updateMap)
-			if res.Error != nil {
-				return res.Error
-			}
-
-			exists = res.RowsAffected > 0
-		} else {
-			var count int64
-			if err := updateDB.Count(&count).Error; err != nil {
-				return err
-			}
-
-			exists = count > 0
-		}
-
-		if exists {
-			if err := d.fetchUpdatedRow(tx, tableName, query, row); err != nil {
+		if found {
+			if err := updateByID(tx, tableName, row, id, updateMap); err != nil {
 				return err
 			}
 
@@ -450,7 +401,7 @@ func (d *driver) Upsert(ctx context.Context, row model.DBObject, query, update m
 
 		mergeQueryFields(newRow, query)
 
-		applySetOperatorToObject(newRow, update)
+		applyUpdateToNewObject(newRow, update)
 
 		if err := tx.Table(tableName).Create(newRow).Error; err != nil {
 			return err
@@ -466,15 +417,49 @@ func (d *driver) Upsert(ctx context.Context, row model.DBObject, query, update m
 	})
 }
 
-func (d *driver) fetchUpdatedRow(tx *gorm.DB, table string, query model.DBM, row model.DBObject) error {
-	txDB := tx.Table(table)
-
-	db, err := d.translateQuery(txDB, query, row)
+// upsertTarget returns the primary key of the one row an Upsert changes, as
+// Mongo's findAndModify changes a single document even when the query matches
+// several. The lowest key wins, and the row stays locked until the transaction
+// ends so a concurrent writer cannot delete it in between.
+func (d *driver) upsertTarget(tx *gorm.DB, table string, query model.DBM, row model.DBObject) (string, bool, error) {
+	db, err := d.translateQuery(tx.Table(table), query, row)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 
-	return db.First(row).Error
+	idColumn := idColumnOf(row, tx)
+
+	var ids []string
+
+	err = db.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Order(pq.QuoteIdentifier(idColumn)).
+		Limit(1).
+		Pluck(idColumn, &ids).Error
+	if err != nil {
+		return "", false, err
+	}
+
+	if len(ids) == 0 {
+		return "", false, nil
+	}
+
+	return ids[0], true, nil
+}
+
+// updateByID applies updateMap to the row with primary key id and reads it back
+// into row. Addressing the row by key, not by the Upsert query, still finds it
+// when the update changes a field the query filters on.
+func updateByID(tx *gorm.DB, table string, row model.DBObject, id string, updateMap map[string]interface{}) error {
+	idColumn := idColumnOf(row, tx)
+	byID := map[string]interface{}{idColumn: id}
+
+	if len(updateMap) > 0 {
+		if err := tx.Table(table).Where(byID).Updates(updateMap).Error; err != nil {
+			return err
+		}
+	}
+
+	return tx.Table(table).Where(byID).First(row).Error
 }
 
 func ensureID(originalID model.ObjectID, row model.DBObject, query model.DBM) {
@@ -678,15 +663,18 @@ func acquireUpsertGate(ctx context.Context, lockKey int64) (func(), error) {
 	}
 }
 
-func applySetOperatorToObject(obj model.DBObject, update model.DBM) {
-	if raw, ok := update["$set"]; ok {
-		switch setMap := raw.(type) {
+// applyUpdateToNewObject writes an Upsert's update into the row it inserts.
+// $set values are stored as given; an $inc starts from zero, so the new row
+// holds the increment itself, as in Mongo.
+func applyUpdateToNewObject(obj model.DBObject, update model.DBM) {
+	for _, operator := range []string{"$set", "$inc"} {
+		switch fields := update[operator].(type) {
 		case map[string]interface{}:
-			for k, v := range setMap {
+			for k, v := range fields {
 				setField(obj, k, v)
 			}
 		case model.DBM:
-			for k, v := range setMap {
+			for k, v := range fields {
 				setField(obj, k, v)
 			}
 		}

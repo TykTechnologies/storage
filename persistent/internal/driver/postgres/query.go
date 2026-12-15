@@ -578,10 +578,6 @@ func (d *driver) translateQuery(db *gorm.DB, q model.DBM, result interface{}) (*
 			continue
 		}
 
-		if s, ok := v.(string); ok && s == "" {
-			continue
-		}
-
 		if k == "$or" {
 			var err error
 

@@ -786,7 +786,7 @@ func TestUpsertConcurrentAdvisoryLock(t *testing.T) {
 	assert.Equal(t, 1, count, "concurrent Upserts on the same ID must not create duplicates")
 }
 
-func TestApplySetOperatorToObject(t *testing.T) {
+func TestApplyUpdateToNewObject(t *testing.T) {
 	t.Run("ApplySetOperator", func(t *testing.T) {
 		testID := model.ObjectIDHex("691338a5f2a2f824099f9ad8")
 		obj := &TestObject{
@@ -804,7 +804,7 @@ func TestApplySetOperatorToObject(t *testing.T) {
 			},
 		}
 
-		applySetOperatorToObject(obj, update)
+		applyUpdateToNewObject(obj, update)
 
 		assert.Equal(t, "Updated Name", obj.Name)
 		assert.Equal(t, 200, obj.Value)
@@ -827,7 +827,7 @@ func TestApplySetOperatorToObject(t *testing.T) {
 			},
 		}
 
-		applySetOperatorToObject(obj, update)
+		applyUpdateToNewObject(obj, update)
 
 		assert.Equal(t, "New Name", obj.Name)
 		assert.Equal(t, 300, obj.Value)
@@ -846,11 +846,19 @@ func TestApplySetOperatorToObject(t *testing.T) {
 			"value": 999,
 		}
 
-		applySetOperatorToObject(obj, update)
+		applyUpdateToNewObject(obj, update)
 
 		// Nothing should change without $set operator
 		assert.Equal(t, "Original Name", obj.Name)
 		assert.Equal(t, 100, obj.Value)
+	})
+
+	t.Run("IncStartsFromZero", func(t *testing.T) {
+		obj := &TestObject{}
+
+		applyUpdateToNewObject(obj, model.DBM{"$inc": model.DBM{"value": 5}})
+
+		assert.Equal(t, 5, obj.Value)
 	})
 
 	t.Run("EmptySetOperator", func(t *testing.T) {
@@ -865,7 +873,7 @@ func TestApplySetOperatorToObject(t *testing.T) {
 			"$set": model.DBM{},
 		}
 
-		applySetOperatorToObject(obj, update)
+		applyUpdateToNewObject(obj, update)
 
 		// Nothing should change with empty $set
 		assert.Equal(t, "Original Name", obj.Name)
@@ -886,7 +894,7 @@ func TestApplySetOperatorToObject(t *testing.T) {
 			},
 		}
 
-		applySetOperatorToObject(obj, update)
+		applyUpdateToNewObject(obj, update)
 
 		// Only valid field should be updated
 		assert.Equal(t, "Updated Name", obj.Name)
