@@ -507,6 +507,91 @@ func RunSuite(t *testing.T, s Suite) {
 		assert.Equal(t, "renamed", fetch(t, blank.ID).Name)
 	})
 
+	// seedBlank adds a row whose category is the empty string to the seeded rows.
+	seedBlank := func(t *testing.T) *Entity {
+		t.Helper()
+		seed(t)
+
+		blank := &Entity{Name: "blank", Category: "", Value: 40}
+		require.NoError(t, s.Storage.Insert(ctx, blank))
+
+		return blank
+	}
+
+	t.Run("QueryAndCountMatchEmptyString", func(t *testing.T) {
+		seedBlank(t)
+
+		assert.Equal(t, []string{"blank"}, names(t, model.DBM{"category": ""}))
+
+		count, err := s.Storage.Count(ctx, newEntity(), model.DBM{"category": ""})
+		require.NoError(t, err)
+		assert.Equal(t, 1, count)
+	})
+
+	t.Run("DeleteByEmptyStringOnlyDeletesEmptyRows", func(t *testing.T) {
+		rows := seed(t)
+
+		unnamed := &Entity{Name: "", Category: "a", Value: 40}
+		require.NoError(t, s.Storage.Insert(ctx, unnamed))
+
+		require.NoError(t, s.Storage.Delete(ctx, newEntity(), model.DBM{"category": "a", "name": ""}))
+
+		count, err := s.Storage.Count(ctx, newEntity())
+		require.NoError(t, err)
+		assert.Equal(t, 3, count, "only the unnamed row may be deleted")
+		assert.Equal(t, "one", fetch(t, rows[0].ID).Name, "named rows of the category must be kept")
+		assert.Equal(t, "three", fetch(t, rows[2].ID).Name, "named rows of the category must be kept")
+	})
+
+	t.Run("UpdateAllByEmptyStringOnlyTouchesEmptyRows", func(t *testing.T) {
+		blank := seedBlank(t)
+
+		err := s.Storage.UpdateAll(ctx, newEntity(), model.DBM{"category": ""},
+			model.DBM{"$set": model.DBM{"name": "filled"}})
+		require.NoError(t, err)
+
+		assert.Equal(t, "filled", fetch(t, blank.ID).Name)
+		assert.Equal(t, []string{"filled"}, names(t, model.DBM{"name": "filled"}))
+	})
+
+	t.Run("UpsertMatchingSeveralRowsChangesOne", func(t *testing.T) {
+		seed(t)
+
+		result := &Entity{}
+		err := s.Storage.Upsert(ctx, result, model.DBM{"category": "a"},
+			model.DBM{"$set": model.DBM{"value": 99}})
+		require.NoError(t, err)
+		assert.Equal(t, 99, result.Value, "Upsert must return the changed record")
+
+		count, err := s.Storage.Count(ctx, newEntity(), model.DBM{"value": 99})
+		require.NoError(t, err)
+		assert.Equal(t, 1, count, "Upsert must change one record, like findAndModify")
+	})
+
+	t.Run("UpsertChangingItsFilterField", func(t *testing.T) {
+		rows := seed(t)
+
+		result := &Entity{}
+		err := s.Storage.Upsert(ctx, result, model.DBM{"name": "two"},
+			model.DBM{"$set": model.DBM{"name": "deux"}})
+		require.NoError(t, err)
+		assert.Equal(t, "deux", result.Name, "Upsert must return the record as updated")
+		assert.Equal(t, rows[1].ID, result.ID)
+
+		assert.Equal(t, "deux", fetch(t, rows[1].ID).Name)
+	})
+
+	t.Run("UpsertInsertAppliesInc", func(t *testing.T) {
+		setup(t)
+
+		id := model.NewObjectID()
+		err := s.Storage.Upsert(ctx, &Entity{}, idFilter(id),
+			model.DBM{"$inc": model.DBM{"value": 5}})
+		require.NoError(t, err)
+
+		assert.Equal(t, 5, fetch(t, id).Value, "an inserted record starts from the increment, as in Mongo")
+	})
+
 	t.Run("TTLIndexIsReported", func(t *testing.T) {
 		setup(t)
 
