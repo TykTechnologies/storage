@@ -1,0 +1,46 @@
+# Facts about the Tyk storage library for Tyk's shared engineering commands. Rules stay in AGENTS.md.
+# This repository is public: no customer names, secrets or internal links here.
+schema: project-profile-v1
+contract_version: 2
+product: Tyk storage library
+jira:
+  project: TT
+  component: storage library
+repositories:
+  - TykTechnologies/storage
+base_branches:
+  - main
+  - "release-**"
+  - "feat/**"
+# Every Tyk repository that imports this module, then the gorm fork it is built with.
+linked_repos:
+  - TykTechnologies/tyk
+  - TykTechnologies/tyk-analytics
+  - TykTechnologies/tyk-sink
+  - TykTechnologies/tyk-pump
+  - TykTechnologies/tyk-identity-broker
+  - TykTechnologies/portal
+  - TykTechnologies/tyk-sync-internal
+  - TykTechnologies/gorm
+# No kyt block: kyt does not clone or run this library. It is tested live through a consumer
+# (docs/agents/testing.md, "Test through a consumer").
+docs:
+  guide: AGENTS.md
+  topics: docs/agents/
+review:
+  lenses: [correctness, tests, security, compatibility]
+  known_failing_checks:
+    - name: SonarCloud Code Analysis
+      why: Explained only on a merge commit whose base branch was already red before it. On a pull request it judges the new code, so a red one is real.
+    - name: Visor
+      why: The AI reviewer's lenses fail when they post findings. Read and answer the findings; a red lens is review feedback, not a broken build.
+    - name: validate
+      why: The Jira linter. Explained only for a change that has no ticket on purpose; otherwise the branch name or title is the author's to fix.
+  # The repositories whose pull requests travel with a change here, under the same ticket. Portal and Tyk Sync
+  # normally only take the released version later, so they are linked and not paired.
+  paired_repos:
+    - TykTechnologies/tyk
+    - TykTechnologies/tyk-analytics
+    - TykTechnologies/tyk-sink
+    - TykTechnologies/tyk-pump
+    - TykTechnologies/tyk-identity-broker
