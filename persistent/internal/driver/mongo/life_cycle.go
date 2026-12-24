@@ -318,6 +318,7 @@ func mongoOptsBuilder(opts *types.ClientOpts) (*options.ClientOptions, error) {
 
 	// we apply URI here so if we specify a different configuration in the URI it can be overridden
 	connOpts.ApplyURI(opts.ConnectionString)
+	applyServerMonitoringMode(connOpts, opts.ConnectionString)
 
 	// The URI can enable TLS or replace the TLS config set above, so the cipher
 	// suites are applied to the TLS config the URI leaves.
@@ -331,6 +332,31 @@ func mongoOptsBuilder(opts *types.ClientOpts) (*options.ClientOptions, error) {
 	}
 
 	return connOpts, nil
+}
+
+// applyServerMonitoringMode sets the serverMonitoringMode given in the connection string.
+// The driver parses and validates this option, but ApplyURI doesn't copy it to the client
+// options, so without this the client always uses the driver's default.
+func applyServerMonitoringMode(connOpts *options.ClientOptions, connectionString string) {
+	if connOpts.ServerMonitoringMode != nil {
+		return
+	}
+
+	_, rawQuery, found := strings.Cut(connectionString, "?")
+	if !found {
+		return
+	}
+
+	params, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return // ApplyURI reports invalid connection strings
+	}
+
+	for name, values := range params {
+		if strings.EqualFold(name, "serverMonitoringMode") && len(values) > 0 {
+			connOpts.SetServerMonitoringMode(values[len(values)-1])
+		}
+	}
 }
 
 // getReadPrefFromConsistency returns the equivalent of the readPreference for session consistency
